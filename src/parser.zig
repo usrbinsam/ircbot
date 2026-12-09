@@ -176,10 +176,20 @@ test "parse" {
             },
         },
         .{
-            .raw = "@time=1234 PING ABCDEF",
+            .raw = "@time=1234;account=poops? PING ABCDEF",
             .expected = IRCMessage{
                 .command = "PING",
                 .params = &.{"ABCDEF"},
+                .tags = &.{
+                    .{
+                        .key = "time",
+                        .value = "1234",
+                    },
+                    .{
+                        .key = "account",
+                        .value = "poops?",
+                    },
+                },
             },
         },
         .{
