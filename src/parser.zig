@@ -74,19 +74,24 @@ test "parseTags" {
 
 const ParseError = error{MalformedTags};
 
+fn leftTrimSpaces(slice_to_trim: []const u8) []const u8 {
+    return std.mem.trimStart(u8, slice_to_trim, " ");
+}
+
 fn parse(raw: []const u8, tags_buf: []Tag, params_buf: [][]const u8) !IRCMessage {
     var msg: IRCMessage = .empty;
+    const raw_trimmed = leftTrimSpaces(raw);
 
     var tags_term: usize = 0;
-    if (raw[0] == '@') {
+    if (raw_trimmed[0] == '@') {
         // parse tags
-        tags_term = findScalar(u8, raw, ' ') orelse return ParseError.MalformedTags;
-        const tag_count = parseTags(raw[1..tags_term], tags_buf);
+        tags_term = findScalar(u8, raw_trimmed, ' ') orelse return ParseError.MalformedTags;
+        const tag_count = parseTags(raw_trimmed[1..tags_term], tags_buf);
         msg.tags = tags_buf[0..tag_count];
 
         tags_term += 1;
     }
-    const raw_after_tags = raw[tags_term..];
+    const raw_after_tags = leftTrimSpaces(raw_trimmed[tags_term..]);
     print("raw_after_tags = '{s}'\n", .{raw_after_tags});
 
     var src_term: usize = 0;
@@ -97,14 +102,14 @@ fn parse(raw: []const u8, tags_buf: []Tag, params_buf: [][]const u8) !IRCMessage
             msg.source = raw_after_tags[1..pos];
         }
     }
-    const raw_after_src = raw_after_tags[src_term..];
+    const raw_after_src = leftTrimSpaces(raw_after_tags[src_term..]);
     print("raw_after_src = '{s}'\n", .{raw_after_src});
 
     const after_cmd = util.findSpace(raw_after_src).?; // TODO: bail if this fails
     msg.command = raw_after_src[0..after_cmd];
     print("cmd = '{s}'\n", .{msg.command});
 
-    const raw_after_cmd = raw_after_src[after_cmd + 1 ..];
+    const raw_after_cmd = leftTrimSpaces(raw_after_src[after_cmd + 1 ..]);
     print("raw_after_cmd = '{s}'\n", .{raw_after_cmd});
     // const param_sentinel = std.mem.findScalar(u8, raw_after_cmd, ':') orelse raw_after_cmd.len;
 
@@ -120,6 +125,7 @@ fn parse(raw: []const u8, tags_buf: []Tag, params_buf: [][]const u8) !IRCMessage
 
     var i: usize = 0;
     while (params.next()) |p| {
+        if (p.len == 0) continue;
         print("param {d} = '{s}'\n", .{ i, p });
         params_buf[i] = p;
         i += 1;
@@ -174,6 +180,14 @@ test "parse" {
             .expected = IRCMessage{
                 .command = "PING",
                 .params = &.{"ABCDEF"},
+            },
+        },
+        .{
+            .raw = "  :n!u@h     PRIVMSG   #c   :TOO MANY SPACES!!! ",
+            .expected = IRCMessage{
+                .command = "PRIVMSG",
+                .source = "n!u@h",
+                .params = &.{ "#c", "TOO MANY SPACES!!! " },
             },
         },
     };
