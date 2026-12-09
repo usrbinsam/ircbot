@@ -16,6 +16,7 @@ const Tag = struct {
 
 const SPACE = ' ';
 const CRLF = "\r\n";
+const MAX_TAGS = 32;
 const MAX_IRC_BUFFER = 4096;
 
 const IRCMessage = struct {
@@ -36,6 +37,16 @@ const IRCMessage = struct {
             const f = @field(self, field_name);
             print("{s}: {any}", .{ field_name, f });
         }
+    }
+
+    pub fn getTag(self: *Self, key: []const u8) ?[]const u8 {
+        for (self.tags) |tag| {
+            if (std.mem.eql(u8, tag.key, key)) {
+                return tag.value;
+            }
+        }
+
+        return null;
     }
 };
 
@@ -70,6 +81,19 @@ test "parseTags" {
     var buf: [2]Tag = undefined;
 
     try std.testing.expectEqual(2, parseTags(str, &buf));
+}
+
+test "getTag" {
+    var msg: IRCMessage = .{
+        .tags = &.{
+            .{
+                .key = "foo",
+                .value = "bar",
+            },
+        },
+    };
+
+    try std.testing.expectEqualStrings("bar", msg.getTag("foo").?);
 }
 
 const ParseError = error{MalformedTags};
