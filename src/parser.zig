@@ -2,12 +2,7 @@ const std = @import("std");
 const util = @import("util.zig");
 
 const print = std.debug.print;
-
 const findScalar = std.mem.findScalar;
-
-const ParserOptions = struct {
-    tags: bool,
-};
 
 const Tag = struct {
     key: []const u8,
@@ -28,18 +23,7 @@ pub const IRCMessage = struct {
     const Self = @This();
     pub const empty: Self = .{};
 
-    pub fn inspect(self: Self) void {
-        const type_info = @typeInfo(Self);
-        // const field_types = type_info.@"struct".field_types;
-        const field_names = type_info.@"struct".field_names;
-
-        inline for (field_names) |field_name| {
-            const f = @field(self, field_name);
-            print("{s}: {any}", .{ field_name, f });
-        }
-    }
-
-    pub fn getTag(self: *Self, key: []const u8) ?[]const u8 {
+    pub fn getTag(self: *const Self, key: []const u8) ?[]const u8 {
         for (self.tags) |tag| {
             if (std.mem.eql(u8, tag.key, key)) {
                 return tag.value;
@@ -49,11 +33,11 @@ pub const IRCMessage = struct {
         return null;
     }
 
-    pub fn write(self: *Self, w: *std.Io.Writer) !void {
+    pub fn write(self: *const Self, w: *std.Io.Writer) !void {
         if (self.tags.len > 0) {
             try w.writeByte('@');
 
-            for (self.tags[0..self.tags.len], 0..) |tag, i|
+            for (self.tags, 0..) |tag, i|
                 try w.print(
                     "{s}={s}{c}",
                     .{ tag.key, tag.value, @as(u8, if (i == self.tags.len - 1) ' ' else ';') },
@@ -201,7 +185,6 @@ fn parse(raw: []const u8, tags_buf: []Tag, params_buf: [][]const u8) !IRCMessage
 
 test "parse" {
     const testCase = struct { raw: []const u8, expected: IRCMessage };
-
     const test_cases = [_]testCase{
         .{
             .raw = ":n!u@h PRIVMSG #c :hi",
@@ -282,20 +265,41 @@ test "parse" {
 }
 
 test "write" {
-    var m: IRCMessage = .{
-        .tags = &.{
-            .{
-                .key = "hello",
-                .value = "world",
+    const testCase = struct { expected: []const u8, from: IRCMessage };
+    const test_cases = [_]testCase{
+        .{
+            .expected = "PRIVMSG #c :hello world",
+            .from = .{
+                .command = "PRIVMSG",
+                .params = &.{ "#c", "hello world" },
             },
         },
-        .command = "PRIVMSG",
-        .params = &.{ "#c", "foo bar baz" },
+        .{
+            .expected = "KLINE ADD Joseph11 * ::colon",
+            .from = .{
+                .command = "KLINE",
+                .params = &.{ "ADD", "Joseph11", "*", ":colon" },
+            },
+        },
+        .{
+            // empty sentinel
+            .expected = "@key1=val1;key2=val2 CMD P0 * P2 :",
+            .from = .{
+                .tags = &.{
+                    .{ .key = "key1", .value = "val1" },
+                    .{ .key = "key2", .value = "val2" },
+                },
+                .command = "CMD",
+                .params = &.{ "P0", "*", "P2", "" },
+            },
+        },
     };
 
-    var buf: [512]u8 = undefined;
-    var w: std.Io.Writer = .fixed(&buf);
-    try m.write(&w);
+    for (test_cases) |tc| {
+        var buf: [512]u8 = undefined;
+        var w: std.Io.Writer = .fixed(&buf);
+        try tc.from.write(&w);
 
-    try std.testing.expectEqualStrings(w.buffered(), "@hello=world PRIVMSG #c :foo bar baz");
+        try std.testing.expectEqualStrings(tc.expected, w.buffered());
+    }
 }
