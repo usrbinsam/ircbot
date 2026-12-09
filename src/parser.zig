@@ -19,7 +19,7 @@ const CRLF = "\r\n";
 const MAX_TAGS = 32;
 const MAX_IRC_BUFFER = 4096;
 
-const IRCMessage = struct {
+pub const IRCMessage = struct {
     tags: []const Tag = &.{},
     source: ?[]const u8 = null,
     command: []const u8 = "",
@@ -47,6 +47,39 @@ const IRCMessage = struct {
         }
 
         return null;
+    }
+
+    pub fn write(self: *Self, w: *std.Io.Writer) !void {
+        if (self.tags.len > 0) {
+            try w.writeByte('@');
+
+            for (self.tags[0..self.tags.len], 0..) |tag, i|
+                try w.print(
+                    "{s}={s}{c}",
+                    .{ tag.key, tag.value, @as(u8, if (i == self.tags.len - 1) ' ' else ';') },
+                ); // TODO: handle escaping properly
+        }
+
+        if (self.source) |src|
+            _ = try w.print(":{s} ", .{src});
+
+        _ = try w.write(self.command);
+
+        if (self.params.len > 0) {
+            const last = self.params[self.params.len - 1];
+            const last_empty = last.len == 0;
+            const last_has_space = !last_empty and util.findSpace(last) != null;
+            const last_begins_colon = !last_empty and last[0] == ':';
+            const needs_sentinel = last_empty or last_has_space or last_begins_colon;
+
+            for (self.params[0 .. self.params.len - 1]) |param|
+                _ = try w.print(" {s}", .{param});
+
+            if (needs_sentinel)
+                _ = try w.print(" :{s}", .{last})
+            else
+                _ = try w.print(" {s}", .{last});
+        }
     }
 };
 
@@ -246,4 +279,23 @@ test "parse" {
         try std.testing.expectEqualStrings(tc.expected.command, parsed.command);
         try util.expectEqualSlicesOfStrings(tc.expected.params, parsed.params);
     }
+}
+
+test "write" {
+    var m: IRCMessage = .{
+        .tags = &.{
+            .{
+                .key = "hello",
+                .value = "world",
+            },
+        },
+        .command = "PRIVMSG",
+        .params = &.{ "#c", "foo bar baz" },
+    };
+
+    var buf: [512]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&buf);
+    try m.write(&w);
+
+    try std.testing.expectEqualStrings(w.buffered(), "@hello=world PRIVMSG #c :foo bar baz");
 }
