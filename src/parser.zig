@@ -81,9 +81,10 @@ fn parse(raw: []const u8, tags_buf: []Tag, params_buf: [][]const u8) !IRCMessage
     if (raw[0] == '@') {
         // parse tags
         tags_term = findScalar(u8, raw, ' ') orelse return ParseError.MalformedTags;
-        tags_term += 1;
-        const tag_count = parseTags(raw[1..tags_term], tags_buf); // TODO: log and ignore
+        const tag_count = parseTags(raw[1..tags_term], tags_buf);
         msg.tags = tags_buf[0..tag_count];
+
+        tags_term += 1;
     }
     const raw_after_tags = raw[tags_term..];
     print("raw_after_tags = '{s}'\n", .{raw_after_tags});
