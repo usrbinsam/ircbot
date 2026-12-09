@@ -254,9 +254,7 @@ test "parse" {
         }
 
         // IRCMessage.source
-        if (tc.expected.source) |e| {
-            try std.testing.expectEqualStrings(e, parsed.source.?);
-        }
+        try util.expectEqualOptionalStrings(tc.expected.source, parsed.source);
 
         // IRCMessage.command
         try std.testing.expectEqualStrings(tc.expected.command, parsed.command);

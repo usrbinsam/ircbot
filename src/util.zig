@@ -6,7 +6,7 @@ pub fn findSpace(slice: []const u8) ?usize {
     return findScalar(u8, slice, ' ');
 }
 
-pub fn printStrStr(ss: []const []const u8) void {
+pub fn printSliceOfStrings(ss: []const []const u8) void {
     print("[ ", .{});
 
     for (ss, 0..) |s, i| {
@@ -38,8 +38,8 @@ pub fn expectEqualSlicesOfStrings(expected: []const []const u8, actual: []const 
 
     if (expected.len > actual.len) {
         std.testing.failPrint("found in expected (len {d}), missing in actual (len {d}):\n", .{ expected.len, actual.len });
-        printStrStr(expected);
-        printStrStr(actual);
+        printSliceOfStrings(expected);
+        printSliceOfStrings(actual);
         for (expected[to..], 0..) |missing, i| {
             std.testing.failPrint("{s} (index={d})\n", .{ missing, i + to });
         }
@@ -48,12 +48,25 @@ pub fn expectEqualSlicesOfStrings(expected: []const []const u8, actual: []const 
     }
 
     if (expected.len < actual.len) {
-        printStrStr(expected);
-        printStrStr(actual);
+        printSliceOfStrings(expected);
+        printSliceOfStrings(actual);
         std.testing.failPrint("found extra in actual (expected len {d}, actual len {d}):\n", .{ expected.len, actual.len });
         for (actual[expected.len..]) |extra| {
             std.testing.failPrint("{s}\n", .{extra});
         }
         return UnequalStringsError.Extra;
+    }
+}
+
+pub fn expectEqualOptionalStrings(expected: ?[]const u8, actual: ?[]const u8) !void {
+    if (expected) |e| {
+        const a = actual orelse {
+            std.debug.print("expected \"{s}\", found null\n", .{e});
+            return error.TestExpectedEqual;
+        };
+        try std.testing.expectEqualStrings(e, a);
+    } else if (actual) |a| {
+        std.debug.print("expected null, found \"{s}\"\n", .{a});
+        return error.TestExpectedEqual;
     }
 }
