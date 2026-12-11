@@ -88,9 +88,9 @@ pub fn main(init: std.process.Init) !void {
 
     var bot: Bot = .{ .io = io };
     var client: ircbot.client.Client = .{
-        .nick = "foo",
-        .user = "bar",
-        .real = "foobar",
+        .nick = "zevon",
+        .user = "warren",
+        .real = "https://github.com/usrbinsam/ircbot",
         .alloc = arena.allocator(),
         .cap_req = &.{
             "message-tags",
