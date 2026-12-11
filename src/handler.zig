@@ -36,6 +36,10 @@ pub const Client = struct {
     // initial client registration
     registered: bool = false,
 
+    // consumer callback
+    ctx: *anyopaque,
+    command_handler: *const fn (ctx: *anyopaque, msg: *const parser.IRCMessage) anyerror!void,
+
     pub fn send(self: *Self, message: *const parser.IRCMessage) !void {
         // FIXME: alloc / copy is probably avoidable here
         var buf: [MAX_LINE_SIZE]u8 = undefined;
@@ -159,6 +163,7 @@ pub const Client = struct {
     }
 
     pub fn handle(self: *Self, msg: *parser.IRCMessage) !void {
+        self.command_handler(self.ctx, msg) catch {};
         const cmd = std.meta.stringToEnum(irc.Command, msg.command) orelse return;
         switch (cmd) {
             .CAP => {
