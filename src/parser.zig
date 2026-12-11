@@ -4,7 +4,7 @@ const util = @import("util.zig");
 const print = std.debug.print;
 const findScalar = std.mem.findScalar;
 
-const Tag = struct {
+pub const Tag = struct {
     key: []const u8,
     value: []const u8,
 };
@@ -36,7 +36,6 @@ pub const IRCMessage = struct {
     pub fn write(self: *const Self, w: *std.Io.Writer) !void {
         if (self.tags.len > 0) {
             try w.writeByte('@');
-
             for (self.tags, 0..) |tag, i|
                 try w.print(
                     "{s}={s}{c}",
@@ -119,7 +118,7 @@ fn leftTrimSpaces(slice_to_trim: []const u8) []const u8 {
     return std.mem.trimStart(u8, slice_to_trim, " ");
 }
 
-fn parse(raw: []const u8, tags_buf: []Tag, params_buf: [][]const u8) !IRCMessage {
+pub fn parse(raw: []const u8, tags_buf: []Tag, params_buf: [][]const u8) !IRCMessage {
     var msg: IRCMessage = .empty;
     const raw_trimmed = leftTrimSpaces(raw);
 
@@ -133,7 +132,7 @@ fn parse(raw: []const u8, tags_buf: []Tag, params_buf: [][]const u8) !IRCMessage
         tags_term += 1;
     }
     const raw_after_tags = leftTrimSpaces(raw_trimmed[tags_term..]);
-    print("raw_after_tags = '{s}'\n", .{raw_after_tags});
+    //    print("raw_after_tags = '{s}'\n", .{raw_after_tags});
 
     var src_term: usize = 0;
     if (raw_after_tags[0] == ':') {
@@ -144,14 +143,14 @@ fn parse(raw: []const u8, tags_buf: []Tag, params_buf: [][]const u8) !IRCMessage
         }
     }
     const raw_after_src = leftTrimSpaces(raw_after_tags[src_term..]);
-    print("raw_after_src = '{s}'\n", .{raw_after_src});
+    //    print("raw_after_src = '{s}'\n", .{raw_after_src});
 
     const after_cmd = util.findSpace(raw_after_src).?; // TODO: bail if this fails
     msg.command = raw_after_src[0..after_cmd];
-    print("cmd = '{s}'\n", .{msg.command});
+    //print("cmd = '{s}'\n", .{msg.command});
 
     const raw_after_cmd = leftTrimSpaces(raw_after_src[after_cmd + 1 ..]);
-    print("raw_after_cmd = '{s}'\n", .{raw_after_cmd});
+    //print("raw_after_cmd = '{s}'\n", .{raw_after_cmd});
     // const param_sentinel = std.mem.findScalar(u8, raw_after_cmd, ':') orelse raw_after_cmd.len;
 
     var param_sentinel = raw_after_cmd.len;
@@ -161,20 +160,20 @@ fn parse(raw: []const u8, tags_buf: []Tag, params_buf: [][]const u8) !IRCMessage
 
     const raw_params_before_sentinel = raw_after_cmd[0..param_sentinel];
 
-    print("raw_params_before_sentinel = '{s}'\n", .{raw_params_before_sentinel});
+    //   print("raw_params_before_sentinel = '{s}'\n", .{raw_params_before_sentinel});
     var params = std.mem.splitAny(u8, raw_params_before_sentinel, " ");
 
     var i: usize = 0;
     while (params.next()) |p| {
         if (p.len == 0) continue;
-        print("param {d} = '{s}'\n", .{ i, p });
+        //print("param {d} = '{s}'\n", .{ i, p });
         params_buf[i] = p;
         i += 1;
     }
 
     if (param_sentinel < raw_after_cmd.len) {
         const sentinel_to_end = raw_after_cmd[param_sentinel + 2 ..];
-        print("sentinel_to_end = '{s}'\n", .{sentinel_to_end});
+        //      print("sentinel_to_end = '{s}'\n", .{sentinel_to_end});
         params_buf[i] = sentinel_to_end;
         i += 1;
     }
