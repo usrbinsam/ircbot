@@ -8,14 +8,14 @@ const MAX_QUEUE_SIZE = MAX_LINE_SIZE * 30;
 /// an IRCMessage and updates its internal state
 /// and potentially responds to the message.
 /// i.e., it'll emit
-const Client = struct {
+pub const Client = struct {
     const Self = @This();
 
     alloc: std.mem.Allocator,
 
     io: std.Io,
-    reader: *std.Io.Reader,
-    writer: *std.Io.Writer,
+    reader: *std.Io.Reader = undefined,
+    writer: *std.Io.Writer = undefined,
 
     read_queue: std.Io.Queue([]const u8),
     write_queue: std.Io.Queue([]const u8),
@@ -47,7 +47,8 @@ const Client = struct {
 
     fn register(self: *Self) !void {
         if (self.cap_req.len > 0) {
-            try self.send(&.{ .command = "CAP", .params = self.cap_req });
+            const caps = try std.mem.join(self.alloc, " ", self.cap_req);
+            try self.send(&.{ .command = "CAP", .params = &.{ "REQ", caps } });
         }
 
         if (self.pass) |pw| {
@@ -55,7 +56,8 @@ const Client = struct {
         }
 
         try self.send(&.{ .command = "NICK", .params = &.{self.nick} });
-        try self.send(&.{ .command = "USER", .params = &.{ "0", "*", self.real } });
+        try self.send(&.{ .command = "USER", .params = &.{ self.user, "0", "*", self.real } });
+        try self.send(&.{ .command = "CAP", .params = &.{"END"} });
     }
 
     fn readLoop(self: *Self) void {
@@ -112,6 +114,7 @@ const Client = struct {
         }
     }
 
+    // not ergonomic
     pub fn init(
         self: *Self,
         io: std.Io,
@@ -138,6 +141,7 @@ const Client = struct {
         var stream_reader = stream.reader(self.io, &buf);
         self.reader = &stream_reader.interface;
 
+        try self.register();
         self.startLoops();
     }
 
@@ -154,13 +158,11 @@ const Client = struct {
     }
 
     pub fn handle(self: *Self, msg: *parser.IRCMessage) !void {
-        switch (std.meta.stringToEnum(irc.Command, msg.command).?) {
+        const cmd = std.meta.stringToEnum(irc.Command, msg.command) orelse return;
+        switch (cmd) {
             .CAP => {
                 if (msg.params.len >= 2) {
                     if (std.mem.eql(u8, msg.params[1], "ACK")) {
-                        for (self.cap_enabled.items) |s| self.alloc.free(s);
-                        self.cap_enabled.clearRetainingCapacity();
-
                         var it = std.mem.splitScalar(u8, msg.params[2], ' ');
                         while (it.next()) |item| {
                             if (item.len == 0) continue;
