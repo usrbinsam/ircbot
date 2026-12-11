@@ -64,6 +64,12 @@ pub const IRCMessage = struct {
                 _ = try w.print(" {s}", .{last});
         }
     }
+
+    pub fn arg(self: *const Self, pos: usize) ?[]const u8 {
+        if (pos >= self.params.len)
+            return null;
+        return self.params[pos];
+    }
 };
 
 fn parseTags(tag_str: []const u8, buf: []Tag) usize {

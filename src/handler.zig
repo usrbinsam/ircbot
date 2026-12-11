@@ -48,6 +48,7 @@ pub const Client = struct {
     fn register(self: *Self) !void {
         if (self.cap_req.len > 0) {
             const caps = try std.mem.join(self.alloc, " ", self.cap_req);
+            defer self.alloc.free(caps);
             try self.send(&.{ .command = "CAP", .params = &.{ "REQ", caps } });
         }
 
@@ -176,8 +177,12 @@ pub const Client = struct {
             .@"001" => {
                 self.registered = true;
             },
-            else => {
-                std.debug.print("Unhandled command {s}\n", .{msg.command});
+            .PING => {
+                var response: parser.IRCMessage = .{ .command = "PONG" };
+                if (msg.arg(0)) |token| {
+                    response.params = &.{token};
+                }
+                try self.send(&response);
             },
         }
     }
@@ -205,7 +210,7 @@ test "client" {
         .user = "bar",
         .real = "foobar",
         .alloc = gpa,
-        .cap_req = &.{"message-tags"},
+        .cap_req = &.{ "message-tags", "server-time" },
         .reader = &r,
         .writer = &w,
         .read_queue = .init(&rq),
@@ -219,5 +224,5 @@ test "client" {
 
     _ = f.await(io);
     //std.debug.print("written: {s}\n", .{w.buffered()});
-    try std.testing.expectEqualStrings("CAP message-tags\r\nNICK foo\r\nUSER 0 * foobar\r\n", w.buffered());
+    try std.testing.expectEqualStrings("CAP REQ :message-tags server-time\r\nNICK foo\r\nUSER bar 0 * foobar\r\nCAP END\r\n", w.buffered());
 }
