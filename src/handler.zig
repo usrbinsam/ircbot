@@ -37,8 +37,8 @@ pub const Client = struct {
     registered: bool = false,
 
     // consumer callback
-    ctx: *anyopaque,
-    command_handler: *const fn (ctx: *anyopaque, msg: *const parser.IRCMessage) anyerror!void,
+    ctx: ?*anyopaque,
+    command_handler: ?*const fn (ctx: *anyopaque, msg: *const parser.IRCMessage) anyerror!void,
 
     pub fn send(self: *Self, message: *const parser.IRCMessage) !void {
         // FIXME: alloc / copy is probably avoidable here
@@ -67,10 +67,11 @@ pub const Client = struct {
 
     fn readLoop(self: *Self) void {
         while (true) {
-            const line = self.reader.takeDelimiter('\n') catch |e| {
+            const line = (self.reader.takeDelimiter('\n') catch |e| {
                 std.debug.print("readLoop: takeDelimiter failed: {any}\n", .{e});
                 return;
-            } orelse return;
+            }) orelse return;
+
             const copied: []const u8 = self.alloc.dupe(u8, line) catch |err| {
                 std.debug.print("readLoop: dupe failed: {any}\n", .{err});
                 return;
@@ -138,13 +139,59 @@ pub const Client = struct {
     }
 
     /// Connect to an IRC server. Blocks until disconnected.
-    pub fn connect(self: *Self, host_name: std.Io.net.HostName, port: u16) !void {
+    pub fn connect(self: *Self, host_name: std.Io.net.HostName, port: u16, use_tls: bool) !void {
         var stream = try host_name.connect(self.io, port, .{ .mode = .stream });
         var stream_writer = stream.writer(self.io, &.{});
-        self.writer = &stream_writer.interface;
-        var buf: [MAX_LINE_SIZE]u8 = undefined;
+
+        var buf: [std.crypto.tls.Client.min_buffer_len + MAX_LINE_SIZE]u8 = undefined;
         var stream_reader = stream.reader(self.io, &buf);
-        self.reader = &stream_reader.interface;
+        if (use_tls) {
+            var bundle: std.crypto.Certificate.Bundle = .empty;
+
+            const now = std.Io.Clock.real.now(self.io);
+            try bundle.rescan(
+                self.alloc,
+                self.io,
+                now,
+            );
+            defer bundle.deinit(self.alloc);
+
+            var lock: std.Io.RwLock = .init;
+            var entropy: [std.crypto.tls.Client.Options.entropy_len]u8 = undefined;
+            self.io.random(&entropy);
+
+            var write_buf2: [std.crypto.tls.max_ciphertext_record_len]u8 = undefined;
+            var read_buf2: [std.crypto.tls.max_ciphertext_record_len]u8 = undefined;
+
+            var tls = try std.crypto.tls.Client.init(
+                &stream_reader.interface,
+                &stream_writer.interface,
+                .{
+                    .host = .{ .explicit = host_name.bytes },
+                    .ca = .{
+                        .bundle = .{
+                            .gpa = self.alloc,
+                            .io = self.io,
+                            .lock = &lock,
+                            .bundle = &bundle,
+                        },
+                    },
+                    .read_buffer = &read_buf2,
+                    .write_buffer = &write_buf2,
+                    .entropy = &entropy,
+                    .realtime_now = now,
+                },
+            );
+            std.debug.print("tls client init \n", .{});
+
+            defer tls.end() catch {};
+
+            self.reader = &tls.reader;
+            self.writer = &tls.writer;
+        } else {
+            self.writer = &stream_writer.interface;
+            self.reader = &stream_reader.interface;
+        }
 
         try self.register();
         self.startLoops();
@@ -163,7 +210,9 @@ pub const Client = struct {
     }
 
     pub fn handle(self: *Self, msg: *parser.IRCMessage) !void {
-        self.command_handler(self.ctx, msg) catch {};
+        if (self.command_handler) |f|
+            f(self.ctx.?, msg) catch {};
+
         const cmd = std.meta.stringToEnum(irc.Command, msg.command) orelse return;
         switch (cmd) {
             .CAP => {
@@ -211,6 +260,8 @@ test "client" {
     var wq: [MAX_QUEUE_SIZE][]const u8 = undefined;
 
     var client: Client = .{
+        .ctx = null,
+        .command_handler = null,
         .nick = "foo",
         .user = "bar",
         .real = "foobar",

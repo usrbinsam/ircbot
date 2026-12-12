@@ -4,8 +4,8 @@ const print = std.debug.print;
 
 const ircbot = @import("ircbot");
 
-const SERVER_ADDR = "127.0.0.1";
-const SERVER_PORT = 6667;
+const SERVER_ADDR = "irchad.chat";
+const SERVER_PORT = 6697;
 const BUFSIZ = 512;
 
 fn eq(s1: []const u8, s2: []const u8) bool {
@@ -108,5 +108,5 @@ pub fn main(init: std.process.Init) !void {
 
     print("connecting ...\n", .{});
 
-    try bot.client.connect(host, SERVER_PORT);
+    try bot.client.connect(host, SERVER_PORT, true);
 }
