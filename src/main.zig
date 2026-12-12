@@ -85,14 +85,17 @@ pub fn main(init: std.process.Init) !void {
     var wq: [1024][]const u8 = undefined;
 
     var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    const alloc = arena.allocator();
 
     var bot: Bot = .{ .io = io };
     var client: ircbot.client.Client = .{
         .nick = "zevon",
         .user = "warren",
         .real = "https://github.com/usrbinsam/ircbot",
-        .alloc = arena.allocator(),
+        .alloc = alloc,
+        .batches = .empty,
         .cap_req = &.{
+            "batch",
             "message-tags",
             "server-time",
         },

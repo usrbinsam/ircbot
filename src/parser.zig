@@ -19,6 +19,7 @@ pub const IRCMessage = struct {
     source: ?[]const u8 = null,
     command: []const u8 = "",
     params: []const []const u8 = &.{},
+    raw: ?[]const u8 = null,
 
     const Self = @This();
     pub const empty: Self = .{};
@@ -185,6 +186,7 @@ pub fn parse(raw: []const u8, tags_buf: []Tag, params_buf: [][]const u8) !IRCMes
     }
 
     msg.params = params_buf[0..i];
+    msg.raw = raw;
     return msg;
 }
 

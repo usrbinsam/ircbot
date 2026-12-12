@@ -8,10 +8,58 @@ const MAX_QUEUE_SIZE = MAX_LINE_SIZE * 30;
 /// an IRCMessage and updates its internal state
 /// and potentially responds to the message.
 /// i.e., it'll emit
+pub const Batch = struct {
+    alloc: std.mem.Allocator,
+
+    id: []const u8,
+    type: []const u8,
+    params: ?[]const []const u8 = null,
+    messages: std.ArrayList(parser.IRCMessage) = .empty,
+
+    const Self = @This();
+
+    pub fn init(alloc: std.mem.Allocator, id: []const u8, batch_type: []const u8, params: ?[]const []const u8) !Self {
+        const id_owned: []const u8 = alloc.dupe(u8, id);
+        const type_owned: []const u8 = alloc.dupe(u8, batch_type);
+        var params_owned: ?[]const []const u8 = null;
+
+        if (params) |p| {
+            params_owned = alloc.dupe(u8, p);
+        }
+
+        return .{
+            .id = id_owned,
+            .type = type_owned,
+            .params = params_owned,
+            .messages = .empty,
+        };
+    }
+
+    pub fn append(self: *Self, msg: *parser.IRCMessage) !void {
+        const duped: parser.IRCMessage = try self.alloc.dupe(parser.IRCMessage, msg.*);
+        self.messages.append(self.alloc, duped);
+    }
+
+    pub fn deinit(self: *Self) !void {
+        self.alloc.free(self.id);
+        self.alloc.free(self.type);
+
+        if (self.params) |p| {
+            self.alloc.free(p);
+        }
+
+        for (self.messages) |msg|
+            self.alloc.free(msg);
+
+        self.messages.deinit(self.alloc);
+    }
+};
+
 pub const Client = struct {
     const Self = @This();
 
     alloc: std.mem.Allocator,
+    tls: ?std.crypto.tls.Client = null,
 
     io: std.Io,
     reader: *std.Io.Reader = undefined,
@@ -19,6 +67,8 @@ pub const Client = struct {
 
     read_queue: std.Io.Queue([]const u8),
     write_queue: std.Io.Queue([]const u8),
+
+    batches: std.StringHashMap(Batch),
 
     /// server `PASS` command
     pass: ?[]const u8 = null,
@@ -66,8 +116,15 @@ pub const Client = struct {
     }
 
     fn readLoop(self: *Self) void {
+        const r = select_reader: {
+            if (self.tls) |*tls| {
+                break :select_reader &tls.reader;
+            }
+            break :select_reader self.reader;
+        };
+
         while (true) {
-            const line = (self.reader.takeDelimiter('\n') catch |e| {
+            const line = (r.takeDelimiter('\n') catch |e| {
                 std.debug.print("readLoop: takeDelimiter failed: {any}\n", .{e});
                 return;
             }) orelse return;
@@ -83,16 +140,34 @@ pub const Client = struct {
     }
 
     fn writeLoop(self: *Self) void {
+        const use_tls = self.tls != null;
+        var w: *std.Io.Writer = select_writer: {
+            if (self.tls) |*tls| {
+                break :select_writer &tls.writer;
+            }
+
+            break :select_writer self.writer;
+        };
+
         while (true) {
             const msg = self.write_queue.getOne(self.io) catch |err| {
                 std.debug.print("writeLoop: {any}\n", .{err});
                 return;
             };
 
-            self.writer.print("{s}\r\n", .{msg}) catch |err| {
+            w.print("{s}\r\n", .{msg}) catch |err| {
                 std.debug.print("writeLoop: {any}\n", .{err});
                 return;
             };
+
+            if (use_tls) {
+                w.flush() catch |e| {
+                    std.debug.print("tls writer flush failed: {any}\n", .{e});
+                };
+                self.writer.flush() catch |e| {
+                    std.debug.print("socket writer flush failed: {any}\n", .{e});
+                };
+            }
 
             self.alloc.free(msg);
         }
@@ -141,10 +216,12 @@ pub const Client = struct {
     /// Connect to an IRC server. Blocks until disconnected.
     pub fn connect(self: *Self, host_name: std.Io.net.HostName, port: u16, use_tls: bool) !void {
         var stream = try host_name.connect(self.io, port, .{ .mode = .stream });
-        var stream_writer = stream.writer(self.io, &.{});
 
-        var buf: [std.crypto.tls.Client.min_buffer_len + MAX_LINE_SIZE]u8 = undefined;
-        var stream_reader = stream.reader(self.io, &buf);
+        var socket_read_buf: [std.crypto.tls.Client.min_buffer_len + MAX_LINE_SIZE]u8 = undefined;
+        var socket_write_buf: [std.crypto.tls.Client.min_buffer_len]u8 = undefined;
+        var socket_writer = stream.writer(self.io, &socket_write_buf);
+        var socket_reader = stream.reader(self.io, &socket_read_buf);
+
         if (use_tls) {
             var bundle: std.crypto.Certificate.Bundle = .empty;
 
@@ -160,12 +237,12 @@ pub const Client = struct {
             var entropy: [std.crypto.tls.Client.Options.entropy_len]u8 = undefined;
             self.io.random(&entropy);
 
-            var write_buf2: [std.crypto.tls.max_ciphertext_record_len]u8 = undefined;
-            var read_buf2: [std.crypto.tls.max_ciphertext_record_len]u8 = undefined;
+            var tls_write_buf: [std.crypto.tls.max_ciphertext_record_len]u8 = undefined;
+            var tls_read_buf: [std.crypto.tls.max_ciphertext_record_len]u8 = undefined;
 
-            var tls = try std.crypto.tls.Client.init(
-                &stream_reader.interface,
-                &stream_writer.interface,
+            self.tls = try std.crypto.tls.Client.init(
+                &socket_reader.interface,
+                &socket_writer.interface,
                 .{
                     .host = .{ .explicit = host_name.bytes },
                     .ca = .{
@@ -176,22 +253,16 @@ pub const Client = struct {
                             .bundle = &bundle,
                         },
                     },
-                    .read_buffer = &read_buf2,
-                    .write_buffer = &write_buf2,
+                    .read_buffer = &tls_read_buf,
+                    .write_buffer = &tls_write_buf,
                     .entropy = &entropy,
                     .realtime_now = now,
                 },
             );
-            std.debug.print("tls client init \n", .{});
-
-            defer tls.end() catch {};
-
-            self.reader = &tls.reader;
-            self.writer = &tls.writer;
-        } else {
-            self.writer = &stream_writer.interface;
-            self.reader = &stream_reader.interface;
         }
+
+        self.writer = &socket_writer.interface;
+        self.reader = &socket_reader.interface;
 
         try self.register();
         self.startLoops();
@@ -209,12 +280,58 @@ pub const Client = struct {
         _ = read_fut.await(self.io);
     }
 
+    fn handle_batch(self: *Self, msg: *parser.IRCMessage) !void {
+        const batch_ref = msg.param(0) orelse {
+            std.debug.print("received BATCH with no ID?\n", .{});
+            return;
+        };
+        const add_or_del = batch_ref[0];
+        const batch_id = batch_ref[1..];
+        if (add_or_del == '+') {
+            try self.batches.put(
+                batch_id[1..],
+                .{
+                    .id = batch_id[1..],
+                    .params = msg.params,
+                    .type = msg.params(1),
+                },
+            );
+        } else if (add_or_del == '-') {
+            self.handle_batch_end(batch_id);
+        }
+    }
+
+    fn handle_batch_begin(self: *Self, batch_id: []const u8, msg: *parser.IRCMessage) !void {
+        const key = try self.alloc.dupe(u8, batch_id);
+        const batch: Batch = .init(
+            self.alloc,
+            msg.params[2..],
+            msg.params(1),
+        );
+        try self.batches.put(key, batch);
+    }
+
+    fn handle_batch_end(self: *Self, batch_id: []const u8) !void {
+        const kv = self.batches.fetchRemove(batch_id) orelse {
+            std.debug.print("batch end for {s} not found\n", .{batch_id});
+        };
+        defer kv.value.deinit();
+        defer self.alloc.free(kv.key);
+        defer self.alloc.destroy(kv.value);
+
+        for (kv.value.message) |msg|
+            self.handle(&msg);
+    }
+
     pub fn handle(self: *Self, msg: *parser.IRCMessage) !void {
+        std.debug.print("R: {s}\n", .{msg.raw.?});
+
         if (self.command_handler) |f|
             f(self.ctx.?, msg) catch {};
 
         const cmd = std.meta.stringToEnum(irc.Command, msg.command) orelse return;
         switch (cmd) {
+            .BATCH => {},
             .CAP => {
                 if (msg.params.len >= 2) {
                     if (std.mem.eql(u8, msg.params[1], "ACK")) {
@@ -245,6 +362,12 @@ pub const Client = struct {
         for (self.cap_enabled.items) |item|
             self.alloc.free(item);
         self.cap_enabled.deinit(self.alloc);
+
+        self.batches.deinit(self.alloc);
+
+        if (self.tls) |*tls| {
+            tls.end() catch {};
+        }
     }
 };
 
